@@ -13,5 +13,8 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm install
+      - run: npm ci
+      - run: npm run check-engine
+      - run: npx tsc -p tsconfig.functions.json
+      - run: npm test
       - run: npm run build

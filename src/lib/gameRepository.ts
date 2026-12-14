@@ -20,6 +20,8 @@ interface GameRow {
   team_a_player_1_profile_id: string | null;
   first_round_schlag_seat: Game['firstRoundSchlagSeat'] | null;
   first_round_trumpf_seat: Game['firstRoundTrumpfSeat'] | null;
+  source?: 'wattblock' | 'online';
+  match_id?: string | null;
   rounds?: RoundRow[];
 }
 
@@ -31,6 +33,7 @@ interface RoundRow {
   points_awarded: number;
   round_type: RoundEntry['type'];
   created_at: string;
+  details?: Record<string, unknown> | null;
 }
 
 interface ProfileRow {
@@ -57,6 +60,7 @@ function toRoundEntry(row: RoundRow): RoundEntry {
     type: row.round_type,
     createdAt: row.created_at,
     orderIndex: row.order_index,
+    details: row.details ?? null,
   };
 }
 
@@ -86,6 +90,8 @@ function toGame(row: GameRow): Game {
     teamAPlayer1ProfileId: row.team_a_player_1_profile_id ?? undefined,
     firstRoundSchlagSeat: row.first_round_schlag_seat ?? undefined,
     firstRoundTrumpfSeat: row.first_round_trumpf_seat ?? undefined,
+    source: row.source ?? 'wattblock',
+    matchId: row.match_id ?? undefined,
   };
 }
 
@@ -107,6 +113,8 @@ function toGameRow(game: Game, userId: string): GameRow {
     team_a_player_1_profile_id: game.teamAPlayer1ProfileId ?? null,
     first_round_schlag_seat: game.firstRoundSchlagSeat ?? null,
     first_round_trumpf_seat: game.firstRoundTrumpfSeat ?? null,
+    source: game.source ?? 'wattblock',
+    match_id: game.matchId ?? null,
   };
 }
 
@@ -119,6 +127,7 @@ function toRoundRows(game: Game): RoundRow[] {
     points_awarded: round.pointsAwarded,
     round_type: round.type,
     created_at: round.createdAt,
+    details: round.details ?? null,
   }));
 }
 

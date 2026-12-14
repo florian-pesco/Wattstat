@@ -1,10 +1,15 @@
 import { NavLink, Route, Routes, useNavigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
-import type { FormEvent } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { NewGamePage } from './pages/NewGamePage';
 import { SavedGamesPage } from './pages/SavedGamesPage';
 import { StatisticsPage } from './pages/StatisticsPage';
+import { HomePage } from './pages/HomePage';
+import { TablePage } from './pages/TablePage';
+import { StammtischPage } from './pages/StammtischPage';
+import { RulesPage } from './pages/RulesPage';
+import { PracticePage } from './pages/PracticePage';
+import { AuthPanel } from './components/AuthPanel';
 import {
   deleteRemoteGame,
   loadLocalGames,
@@ -13,10 +18,9 @@ import {
   saveLocalGames,
   saveRemoteGame,
 } from './lib/gameRepository';
-import { getSupabaseRedirectUrl, isSupabaseConfigured, supabase } from './lib/supabase';
+import { isSupabaseConfigured, supabase } from './lib/supabase';
+import { SessionContext } from './lib/session';
 import type { Game, UserProfile } from './types';
-
-type AuthMode = 'sign-in' | 'sign-up';
 
 function App() {
   const navigate = useNavigate();
@@ -25,14 +29,10 @@ function App() {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [authLoading, setAuthLoading] = useState(isSupabaseConfigured);
   const [gamesLoading, setGamesLoading] = useState(false);
-  const [authMode, setAuthMode] = useState<AuthMode>('sign-in');
-  const [authUsername, setAuthUsername] = useState('');
-  const [authEmail, setAuthEmail] = useState('');
-  const [authPassword, setAuthPassword] = useState('');
-  const [authNotice, setAuthNotice] = useState<string | null>(null);
-  const [authError, setAuthError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [editingGame, setEditingGame] = useState<Game | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
+  const [gamesRefreshKey, setGamesRefreshKey] = useState(0);
 
   useEffect(() => {
     if (!supabase) {
@@ -41,29 +41,26 @@ function App() {
     }
 
     let active = true;
-
     supabase.auth.getSession().then(({ data, error }) => {
       if (!active) {
         return;
       }
-
       if (error) {
-        setAuthError(error.message);
+        setLoadError(error.message);
       }
-
       setSession(data.session ?? null);
-      setAuthOpen(false);
       setAuthLoading(false);
     });
 
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      setSession(nextSession);
+      // Only react to real identity changes; token refreshes would otherwise refetch everything.
+      setSession((current) => (current?.user.id === nextSession?.user.id && current?.access_token ? current : nextSession));
       setAuthLoading(false);
-      setAuthError(null);
-      setAuthNotice(null);
-      setAuthOpen(false);
+      if (nextSession) {
+        setAuthOpen(false);
+      }
     });
 
     return () => {
@@ -72,9 +69,10 @@ function App() {
     };
   }, []);
 
+  const userId = session?.user.id ?? null;
+
   useEffect(() => {
     if (!isSupabaseConfigured) {
-      saveLocalGames(games);
       return;
     }
 
@@ -89,21 +87,19 @@ function App() {
 
     async function fetchRemoteState() {
       setGamesLoading(true);
-      setAuthError(null);
-
+      setLoadError(null);
       try {
         const [remoteProfile, remoteGames] = await Promise.all([
           loadOrCreateRemoteProfile(currentSession),
           loadRemoteGames(currentSession),
         ]);
-
         if (!cancelled) {
           setProfile(remoteProfile);
           setGames(remoteGames);
         }
       } catch (error) {
         if (!cancelled) {
-          setAuthError(error instanceof Error ? error.message : 'Daten konnten nicht geladen werden.');
+          setLoadError(error instanceof Error ? error.message : 'Daten konnten nicht geladen werden.');
         }
       } finally {
         if (!cancelled) {
@@ -113,16 +109,16 @@ function App() {
     }
 
     fetchRemoteState();
-
     return () => {
       cancelled = true;
     };
-  }, [session]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, gamesRefreshKey]);
 
   async function handleSaveGame(game: Game) {
     if (!isSupabaseConfigured || !session) {
       setGames((current) => {
-        const nextGames = [game, ...current.filter((currentGame) => currentGame.id !== game.id)].sort(
+        const nextGames = [game, ...current.filter((g) => g.id !== game.id)].sort(
           (left, right) => new Date(right.playedAt).getTime() - new Date(left.playedAt).getTime(),
         );
         saveLocalGames(nextGames);
@@ -134,7 +130,7 @@ function App() {
 
     const savedGame = await saveRemoteGame(session, game);
     setGames((current) =>
-      [savedGame, ...current.filter((currentGame) => currentGame.id !== savedGame.id)].sort(
+      [savedGame, ...current.filter((g) => g.id !== savedGame.id)].sort(
         (left, right) => new Date(right.playedAt).getTime() - new Date(left.playedAt).getTime(),
       ),
     );
@@ -142,8 +138,7 @@ function App() {
   }
 
   async function handleDeleteGame(gameId: string) {
-    const confirmed = window.confirm('Dieses Spiel wirklich loeschen?');
-    if (!confirmed) {
+    if (!window.confirm('Dieses Spiel wirklich löschen?')) {
       return;
     }
 
@@ -163,237 +158,117 @@ function App() {
 
   function handleEditGame(game: Game) {
     setEditingGame(game);
-    navigate('/');
-  }
-
-  async function handleAuthSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!supabase) {
-      return;
-    }
-
-    setAuthError(null);
-    setAuthNotice(null);
-
-    if (authMode === 'sign-up') {
-      if (authUsername.trim().length < 3) {
-        setAuthError('Der Benutzername muss mindestens 3 Zeichen lang sein.');
-        return;
-      }
-
-      const { data, error } = await supabase.auth.signUp({
-        email: authEmail,
-        password: authPassword,
-        options: {
-          emailRedirectTo: getSupabaseRedirectUrl(),
-          data: {
-            username: authUsername.trim(),
-          },
-        },
-      });
-
-      if (error) {
-        setAuthError(error.message);
-        return;
-      }
-
-      if (data.session) {
-        setAuthNotice('Konto erstellt. Du bist jetzt angemeldet.');
-        setAuthOpen(false);
-      } else {
-        setAuthNotice('Konto erstellt. Bitte bestaetige zuerst deine E-Mail und melde dich dann an.');
-        setAuthMode('sign-in');
-      }
-
-      return;
-    }
-
-    const { error } = await supabase.auth.signInWithPassword({
-      email: authEmail,
-      password: authPassword,
-    });
-
-    if (error) {
-      setAuthError(error.message);
-      return;
-    }
-
-    setAuthNotice('Erfolgreich angemeldet.');
-    setAuthOpen(false);
+    navigate('/block');
   }
 
   async function handleSignOut() {
     if (!supabase) {
       return;
     }
-
     const { error } = await supabase.auth.signOut();
     if (error) {
-      setAuthError(error.message);
+      setLoadError(error.message);
       return;
     }
-
     setProfile(null);
     setEditingGame(null);
     setGames(loadLocalGames());
-    setAuthOpen(false);
+    navigate('/');
   }
 
-  function handleCancelEdit() {
-    setEditingGame(null);
-  }
+  const navItems = [
+    { to: '/', label: 'Spielen', end: true },
+    { to: '/block', label: 'Block' },
+    { to: '/stammtisch', label: 'Stammtisch' },
+    { to: '/statistik', label: 'Statistik' },
+    { to: '/spiele', label: 'Spiele' },
+  ];
 
   return (
-    <div className="app-shell">
-      <header className="app-header compact-header">
-        <div className="brand-block">
-          <p className="eyebrow">Wattstat</p>
-          <h1>Dein Wattblock. Deine Statistik.</h1>
-        </div>
+    <SessionContext.Provider value={{ session, profile, authLoading }}>
+      <div className="app-shell">
+        <header className="site-bar">
+          <NavLink to="/" className="wordmark">
+            Wattstat
+          </NavLink>
 
-        <div className="account-shell">
-          {session && profile ? (
-            <div className="account-chip">
-              <div>
-                <strong>{profile.username}</strong>
-                <span>angemeldet</span>
+          <nav className="tab-nav" aria-label="Hauptnavigation">
+            {navItems.map((item) => (
+              <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => (isActive ? 'tab-link active' : 'tab-link')}>
+                {item.label}
+              </NavLink>
+            ))}
+          </nav>
+
+          <div className="account-shell">
+            {session && profile ? (
+              <div className="account-chip">
+                <div>
+                  <strong>{profile.username}</strong>
+                  <span>angemeldet</span>
+                </div>
+                <button className="ghost-button" type="button" onClick={handleSignOut}>
+                  Abmelden
+                </button>
               </div>
-              <button className="ghost-button" type="button" onClick={handleSignOut}>
-                Abmelden
-              </button>
-            </div>
-          ) : isSupabaseConfigured ? (
-            <>
-              <button
-                className={authOpen ? 'secondary-button account-toggle active' : 'secondary-button account-toggle'}
-                type="button"
-                onClick={() => setAuthOpen((open) => !open)}
-                aria-expanded={authOpen}
-              >
-                Konto
-              </button>
-              {authOpen ? (
-                <>
-                  <button className="auth-backdrop" type="button" aria-label="Konto schliessen" onClick={() => setAuthOpen(false)} />
-                  <section className="panel auth-popover" role="dialog" aria-modal="true">
-                    <div className="auth-popover-head">
-                      <div>
-                        <p className="eyebrow">Konto</p>
-                        <h2>{authMode === 'sign-in' ? 'Einloggen' : 'Neu dabei'}</h2>
+            ) : isSupabaseConfigured && !authLoading ? (
+              <>
+                <button
+                  className={authOpen ? 'secondary-button account-toggle active' : 'secondary-button account-toggle'}
+                  type="button"
+                  onClick={() => setAuthOpen((open) => !open)}
+                  aria-expanded={authOpen}
+                >
+                  Konto
+                </button>
+                {authOpen ? (
+                  <>
+                    <button className="auth-backdrop" type="button" aria-label="Konto schließen" onClick={() => setAuthOpen(false)} />
+                    <section className="panel auth-popover" role="dialog" aria-modal="true" aria-label="Konto">
+                      <div className="auth-popover-head">
+                        <h2>Konto</h2>
+                        <button className="ghost-button auth-close" type="button" onClick={() => setAuthOpen(false)}>
+                          Schließen
+                        </button>
                       </div>
-                      <button className="ghost-button auth-close" type="button" onClick={() => setAuthOpen(false)}>
-                        Schliessen
-                      </button>
-                    </div>
+                      <AuthPanel onDone={() => setAuthOpen(false)} />
+                    </section>
+                  </>
+                ) : null}
+              </>
+            ) : null}
+          </div>
+        </header>
 
-                    <div className="auth-mode-switch">
-                      <button
-                        className={authMode === 'sign-in' ? 'filter-button active' : 'filter-button'}
-                        type="button"
-                        onClick={() => setAuthMode('sign-in')}
-                      >
-                        Login
-                      </button>
-                      <button
-                        className={authMode === 'sign-up' ? 'filter-button active' : 'filter-button'}
-                        type="button"
-                        onClick={() => setAuthMode('sign-up')}
-                      >
-                        Sign up
-                      </button>
-                    </div>
+        {gamesLoading ? <p className="muted loading-line">Spiele werden geladen…</p> : null}
+        {loadError ? <p className="error-text">{loadError}</p> : null}
 
-                    <form className="auth-form compact-auth-form" onSubmit={handleAuthSubmit}>
-                      {authMode === 'sign-up' ? (
-                        <label className="field slim-field">
-                          <span>Benutzername</span>
-                          <input
-                            type="text"
-                            placeholder="dein Name im Spiel"
-                            value={authUsername}
-                            onChange={(event) => setAuthUsername(event.target.value)}
-                            required
-                          />
-                        </label>
-                      ) : null}
-
-                      <label className="field slim-field">
-                        <span>E-Mail</span>
-                        <input
-                          type="email"
-                          placeholder="du@example.com"
-                          value={authEmail}
-                          onChange={(event) => setAuthEmail(event.target.value)}
-                          required
-                        />
-                      </label>
-
-                      <label className="field slim-field">
-                        <span>Passwort</span>
-                        <input
-                          type="password"
-                          placeholder="Mindestens 6 Zeichen"
-                          value={authPassword}
-                          onChange={(event) => setAuthPassword(event.target.value)}
-                          required
-                        />
-                      </label>
-
-                      <button className="primary-button" type="submit" disabled={authLoading}>
-                        {authLoading ? 'Prueft...' : authMode === 'sign-in' ? 'Einloggen' : 'Konto erstellen'}
-                      </button>
-                    </form>
-
-                    {authNotice ? <p className="success-text">{authNotice}</p> : null}
-                    {authError ? <p className="error-text">{authError}</p> : null}
-                  </section>
-                </>
-              ) : null}
-            </>
-          ) : null}
-        </div>
-      </header>
-
-      {gamesLoading ? (
-        <section className="panel compact-info-card">
-          <p>Spiele werden geladen...</p>
-        </section>
-      ) : null}
-
-      <nav className="tab-nav" aria-label="Hauptnavigation">
-        <NavLink to="/" end className={({ isActive }) => (isActive ? 'tab-link active' : 'tab-link')}>
-          Neuer Block
-        </NavLink>
-        <NavLink to="/spiele" className={({ isActive }) => (isActive ? 'tab-link active' : 'tab-link')}>
-          Gespeicherte Spiele
-        </NavLink>
-        <NavLink to="/statistik" className={({ isActive }) => (isActive ? 'tab-link active' : 'tab-link')}>
-          Statistik
-        </NavLink>
-      </nav>
-
-      <main>
-        <Routes>
-          <Route
-            path="/"
-            element={
-              <NewGamePage
-                onSaveGame={handleSaveGame}
-                initialGame={editingGame}
-                currentUsername={profile?.username ?? null}
-                currentUserId={profile?.userId ?? null}
-                onCancelEdit={handleCancelEdit}
-              />
-            }
-          />
-          <Route
-            path="/spiele"
-            element={<SavedGamesPage games={games} onEditGame={handleEditGame} onDeleteGame={handleDeleteGame} />}
-          />
-          <Route path="/statistik" element={<StatisticsPage games={games} />} />
-        </Routes>
-      </main>
-    </div>
+        <main className="site-main">
+          <Routes>
+            <Route path="/" element={<HomePage />} />
+            <Route path="/tisch/:code" element={<TablePage onGameRecorded={() => setGamesRefreshKey((key) => key + 1)} />} />
+            <Route
+              path="/block"
+              element={
+                <NewGamePage
+                  onSaveGame={handleSaveGame}
+                  initialGame={editingGame}
+                  currentUsername={profile?.username ?? null}
+                  currentUserId={profile?.userId ?? null}
+                  onCancelEdit={() => setEditingGame(null)}
+                />
+              }
+            />
+            <Route path="/spiele" element={<SavedGamesPage games={games} onEditGame={handleEditGame} onDeleteGame={handleDeleteGame} />} />
+            <Route path="/statistik" element={<StatisticsPage games={games} />} />
+            <Route path="/stammtisch" element={<StammtischPage games={games} />} />
+            <Route path="/regeln" element={<RulesPage />} />
+            <Route path="/ueben" element={<PracticePage />} />
+            <Route path="*" element={<HomePage />} />
+          </Routes>
+        </main>
+      </div>
+    </SessionContext.Provider>
   );
 }
 

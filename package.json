@@ -7,7 +7,10 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "sync-engine": "node scripts/sync-engine.mjs",
+    "check-engine": "node scripts/sync-engine.mjs --check",
+    "bundle-function": "npm run sync-engine && esbuild supabase/functions/match/index.ts --bundle --format=esm --platform=neutral --external:npm:* --target=es2022 --minify-whitespace --outfile=dist-function/match/index.js"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.56.1",
@@ -23,6 +26,7 @@
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
     "@vitejs/plugin-react": "^4.4.1",
+    "esbuild": "^0.25.12",
     "jsdom": "^26.1.0",
     "typescript": "^5.8.3",
     "vite": "^6.3.5",

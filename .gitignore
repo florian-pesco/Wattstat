@@ -8,3 +8,5 @@ coverage
 .env.*.local
 vite.config.js
 vite.config.d.ts
+.env
+dist-function
