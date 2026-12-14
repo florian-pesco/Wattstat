@@ -16,6 +16,8 @@ export interface RoundEntry {
   type: RoundType;
   createdAt: string;
   orderIndex: number;
+  /** Only for online rounds: Schlag, Trumpf, tricks etc. recorded by the server. */
+  details?: Record<string, unknown> | null;
 }
 
 export interface Team {
@@ -42,6 +44,8 @@ export interface Game {
   teamAPlayer1ProfileId?: string;
   firstRoundSchlagSeat?: PlayerSeat;
   firstRoundTrumpfSeat?: PlayerSeat;
+  source?: 'wattblock' | 'online';
+  matchId?: string;
 }
 
 export interface LiveGameDraft {

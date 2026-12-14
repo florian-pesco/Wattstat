@@ -40,7 +40,7 @@ export function SavedGamesPage({ games, onEditGame, onDeleteGame }: SavedGamesPa
     <section className="page stack">
       <div className="section-heading">
         <h1>Gespeicherte Spiele</h1>
-        <p>Hier kannst du gespeicherte Matches nachtraeglich bearbeiten oder loeschen.</p>
+        <p>Deine Wattblock- und Online-Spiele. Wattblock-Spiele kannst du nachträglich bearbeiten.</p>
       </div>
 
       <div className="filter-row">
@@ -69,7 +69,10 @@ export function SavedGamesPage({ games, onEditGame, onDeleteGame }: SavedGamesPa
               <article className="panel saved-game-card" key={game.id}>
                 <div className="saved-game-header">
                   <div>
-                    <p className="eyebrow">{formatDate(game.playedAt)}</p>
+                    <p className="eyebrow">
+                      {formatDate(game.playedAt)}
+                      {game.source === 'online' ? ' · online gespielt' : ''}
+                    </p>
                     <h2>
                       {buildGameName(game, 'A')} gegen {buildGameName(game, 'B')}
                     </h2>
@@ -89,23 +92,25 @@ export function SavedGamesPage({ games, onEditGame, onDeleteGame }: SavedGamesPa
 
                 {game.firstRoundSchlagSeat && game.firstRoundTrumpfSeat ? (
                   <p className="saved-game-note">
-                    Runde 1: Schlag {game.firstRoundSchlagSeat}, Trumpf {game.firstRoundTrumpfSeat}
+                    Runde 1: Schlag {seatName(game, game.firstRoundSchlagSeat)}, Trumpf {seatName(game, game.firstRoundTrumpfSeat)}
                   </p>
                 ) : null}
 
-                {game.note ? <p className="saved-game-note">{game.note}</p> : null}
+                {game.note && game.source !== 'online' ? <p className="saved-game-note">{game.note}</p> : null}
 
                 <div className="saved-game-actions">
-                  <button className="secondary-button" type="button" onClick={() => onEditGame(game)}>
-                    Bearbeiten
-                  </button>
+                  {game.source !== 'online' ? (
+                    <button className="secondary-button" type="button" onClick={() => onEditGame(game)}>
+                      Bearbeiten
+                    </button>
+                  ) : null}
                   <button
                     className="ghost-button destructive-button"
                     type="button"
                     onClick={() => handleDelete(game.id)}
                     disabled={deletingId === game.id}
                   >
-                    {deletingId === game.id ? 'Loescht...' : 'Loeschen'}
+                    {deletingId === game.id ? 'Löscht…' : 'Löschen'}
                   </button>
                 </div>
               </article>
@@ -115,6 +120,16 @@ export function SavedGamesPage({ games, onEditGame, onDeleteGame }: SavedGamesPa
       )}
     </section>
   );
+}
+
+function seatName(game: Game, seat: string): string {
+  const map: Record<string, string> = {
+    A1: game.teamA.players[0],
+    A2: game.teamA.players[1],
+    B1: game.teamB.players[0],
+    B2: game.teamB.players[1],
+  };
+  return map[seat] || seat;
 }
 
 interface FilterButtonProps {
