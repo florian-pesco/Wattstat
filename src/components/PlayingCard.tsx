@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { Card, Suit } from '../engine/types.ts';
-import { cardName, RANK_LABEL } from '../engine/cards.ts';
+import { cardName } from '../engine/cards.ts';
 
 const SUIT_COLOR: Record<Suit, string> = {
   herz: '#c0262d',
@@ -9,9 +9,9 @@ const SUIT_COLOR: Record<Suit, string> = {
   laub: '#2f7a32',
 };
 
-/** Scans of a 19th-century Salzburger Blatt (public domain, see public/cards/ATTRIBUTION.md). */
+/** Scans of a 19th-century Salzburger Blatt, brightened (public domain, see public/cards/ATTRIBUTION.md). */
 export function cardImage(card: Card): string {
-  return `/cards/${card.suit}-${card.rank}.jpg`;
+  return `/cards/${card.suit}-${card.rank}.webp`;
 }
 
 export function SuitIcon({ suit, size = 24 }: { suit: Suit; size?: number }) {
@@ -54,43 +54,46 @@ export type CardSize = 'xs' | 'sm' | 'md' | 'lg';
 
 interface PlayingCardProps {
   card: Card;
-  onClick?: () => void;
+  onClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
+  onPointerDown?: (event: React.PointerEvent<HTMLButtonElement>) => void;
+  cardRef?: React.Ref<HTMLButtonElement>;
   disabled?: boolean;
-  highlight?: 'playable' | 'winner' | 'special' | 'dim' | null;
+  highlight?: 'playable' | 'winner' | 'dim' | null;
   size?: CardSize;
   title?: string;
   className?: string;
   style?: React.CSSProperties;
 }
 
+/** Only the card picture itself, like a real deck: no corner index, no hints. */
 function CardFace({ card, size }: { card: Card; size: CardSize }) {
   const [failed, setFailed] = useState(false);
-  return (
-    <>
-      {failed ? (
-        <span className="card-fallback">
-          <SuitIcon suit={card.suit} size={size === 'xs' ? 16 : size === 'sm' ? 24 : 40} />
-        </span>
-      ) : (
-        <img className="card-face" src={cardImage(card)} alt="" draggable={false} onError={() => setFailed(true)} />
-      )}
-      {size !== 'xs' ? (
-        <span className="card-index" aria-hidden="true">
-          <span>{RANK_LABEL[card.rank]}</span>
-          <SuitIcon suit={card.suit} size={size === 'sm' ? 10 : 13} />
-        </span>
-      ) : null}
-    </>
+  return failed ? (
+    <span className="card-fallback">
+      <SuitIcon suit={card.suit} size={size === 'xs' ? 16 : size === 'sm' ? 24 : 40} />
+    </span>
+  ) : (
+    <img className="card-face" src={cardImage(card)} alt="" draggable={false} onError={() => setFailed(true)} />
   );
 }
 
-export function PlayingCard({ card, onClick, disabled, highlight, size = 'md', title, className = '', style }: PlayingCardProps) {
+export function PlayingCard({ card, onClick, onPointerDown, cardRef, disabled, highlight, size = 'md', title, className = '', style }: PlayingCardProps) {
   const label = cardName(card);
   const classes = `playing-card card-${size} ${highlight ? `card-${highlight}` : ''} ${className}`;
 
-  if (onClick) {
+  if (onClick || onPointerDown) {
     return (
-      <button type="button" className={classes} style={style} onClick={onClick} disabled={disabled} aria-label={label} title={title ?? label}>
+      <button
+        ref={cardRef}
+        type="button"
+        className={classes}
+        style={style}
+        onClick={onClick}
+        onPointerDown={onPointerDown}
+        disabled={disabled}
+        aria-label={label}
+        title={title ?? label}
+      >
         <CardFace card={card} size={size} />
       </button>
     );

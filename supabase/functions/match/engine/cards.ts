@@ -83,18 +83,23 @@ export function rechterOf(schlag: Rank, trumpf: Suit): Card {
 
 export type CardRole = 'guter' | 'rechter' | 'blinder' | 'trumpf' | 'plain';
 
-export function cardRole(card: Card, schlag: Rank, trumpf: Suit): CardRole {
+/**
+ * `weliTrump`: table option "Weli = kleinster Trumpf". The Weli then counts as the lowest trump of whatever
+ * suit is Trumpf (for winning tricks and for Trumpfzwang). Default: it is just the lowest Schell.
+ */
+export function cardRole(card: Card, schlag: Rank, trumpf: Suit, weliTrump = false): CardRole {
   const guter = guterOf(schlag, trumpf);
   if (guter && sameCard(card, guter)) return 'guter';
   if (sameCard(card, rechterOf(schlag, trumpf))) return 'rechter';
   if (card.rank === schlag) return 'blinder';
   if (card.suit === trumpf) return 'trumpf';
+  if (weliTrump && isWeli(card)) return 'trumpf';
   return 'plain';
 }
 
 /** Does this card count as a trump when it is led (triggers Trumpfzwang)? Guter and Rechter count. */
-export function isTrumpLead(card: Card, schlag: Rank, trumpf: Suit): boolean {
-  const role = cardRole(card, schlag, trumpf);
+export function isTrumpLead(card: Card, schlag: Rank, trumpf: Suit, weliTrump = false): boolean {
+  const role = cardRole(card, schlag, trumpf, weliTrump);
   return role === 'guter' || role === 'rechter' || role === 'trumpf';
 }
 
@@ -102,8 +107,8 @@ export function isTrumpLead(card: Card, schlag: Rank, trumpf: Suit): boolean {
  * Strength of a card within a trick. Higher wins.
  * Guter > Rechter > Blinde (first played wins) > trumps by rank > led suit by rank > rest (0).
  */
-export function cardPower(card: Card, playIndex: number, ledSuit: Suit, schlag: Rank, trumpf: Suit): number {
-  const role = cardRole(card, schlag, trumpf);
+export function cardPower(card: Card, playIndex: number, ledSuit: Suit, schlag: Rank, trumpf: Suit, weliTrump = false): number {
+  const role = cardRole(card, schlag, trumpf, weliTrump);
   if (role === 'guter') return 500;
   if (role === 'rechter') return 400;
   if (role === 'blinder') return 300 - playIndex;
@@ -112,12 +117,13 @@ export function cardPower(card: Card, playIndex: number, ledSuit: Suit, schlag: 
   return 0;
 }
 
-export function trickWinnerIndex(cards: Card[], schlag: Rank, trumpf: Suit): number {
-  const ledSuit = cards[0].suit;
+export function trickWinnerIndex(cards: Card[], schlag: Rank, trumpf: Suit, weliTrump = false): number {
+  // A Weli led as a trump leads the trump suit, so later Schell cards do not follow it.
+  const ledSuit = weliTrump && isWeli(cards[0]) && cardRole(cards[0], schlag, trumpf, true) === 'trumpf' ? trumpf : cards[0].suit;
   let best = 0;
   let bestPower = -1;
   cards.forEach((card, index) => {
-    const power = cardPower(card, index, ledSuit, schlag, trumpf);
+    const power = cardPower(card, index, ledSuit, schlag, trumpf, weliTrump);
     if (power > bestPower) {
       bestPower = power;
       best = index;

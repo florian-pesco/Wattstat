@@ -273,7 +273,8 @@ function Lobby({ match, seats, mySeat, isHost, busy, error, online, onJoin, onMo
         </div>
         <p className="muted small-text">
           {options.blind === false ? 'Offen gespielt' : 'Blindwatten'} ·{' '}
-          {options.gestrichenRule === 'vier' ? 'Gestrichen: automatisch Vier' : 'Gestrichen: Hausregel'}
+          {options.gestrichenRule === 'vier' ? 'Gestrichen: automatisch Vier' : 'Gestrichen: Hausregel'} ·{' '}
+          {options.weli === 'trumpf' ? 'Weli = kleinster Trumpf' : 'Weli = kleinster Schell'}
         </p>
       </div>
 

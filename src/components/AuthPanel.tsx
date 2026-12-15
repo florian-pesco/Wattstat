@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { getSupabaseRedirectUrl, supabase } from '../lib/supabase';
 
-type AuthMode = 'sign-in' | 'sign-up';
+type AuthMode = 'sign-in' | 'sign-up' | 'reset';
 
 interface AuthPanelProps {
   onDone?: () => void;
@@ -18,6 +18,12 @@ export function AuthPanel({ onDone, intro }: AuthPanelProps) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  function switchMode(next: AuthMode) {
+    setMode(next);
+    setError(null);
+    setNotice(null);
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!supabase) {
@@ -29,6 +35,17 @@ export function AuthPanel({ onDone, intro }: AuthPanelProps) {
     setBusy(true);
 
     try {
+      if (mode === 'reset') {
+        // The link lands on the site root (already an allowed redirect); App opens /passwort-neu on PASSWORD_RECOVERY.
+        const { error: resetError } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: getSupabaseRedirectUrl() });
+        if (resetError) {
+          setError(resetError.message);
+          return;
+        }
+        setNotice('Wenn es ein Konto mit dieser E-Mail gibt, ist ein Link zum Zurücksetzen unterwegs. Schau auch im Spam-Ordner nach.');
+        return;
+      }
+
       if (mode === 'sign-up') {
         if (username.trim().length < 3) {
           setError('Der Benutzername muss mindestens 3 Zeichen lang sein.');
@@ -52,8 +69,8 @@ export function AuthPanel({ onDone, intro }: AuthPanelProps) {
         if (data.session) {
           onDone?.();
         } else {
-          setNotice('Konto erstellt. Bitte bestätige zuerst deine E-Mail und melde dich dann an.');
           setMode('sign-in');
+          setNotice('Konto erstellt. Bitte bestätige zuerst deine E-Mail und melde dich dann an.');
         }
         return;
       }
@@ -73,10 +90,10 @@ export function AuthPanel({ onDone, intro }: AuthPanelProps) {
     <div className="stack auth-panel">
       {intro ? <p className="muted">{intro}</p> : null}
       <div className="auth-mode-switch">
-        <button className={mode === 'sign-in' ? 'filter-button active' : 'filter-button'} type="button" onClick={() => setMode('sign-in')}>
+        <button className={mode !== 'sign-up' ? 'filter-button active' : 'filter-button'} type="button" onClick={() => switchMode('sign-in')}>
           Einloggen
         </button>
-        <button className={mode === 'sign-up' ? 'filter-button active' : 'filter-button'} type="button" onClick={() => setMode('sign-up')}>
+        <button className={mode === 'sign-up' ? 'filter-button active' : 'filter-button'} type="button" onClick={() => switchMode('sign-up')}>
           Registrieren
         </button>
       </div>
@@ -92,21 +109,35 @@ export function AuthPanel({ onDone, intro }: AuthPanelProps) {
           <span>E-Mail</span>
           <input type="email" autoComplete="email" placeholder="du@example.com" value={email} onChange={(e) => setEmail(e.target.value)} required />
         </label>
-        <label className="field slim-field">
-          <span>Passwort</span>
-          <input
-            type="password"
-            autoComplete={mode === 'sign-in' ? 'current-password' : 'new-password'}
-            placeholder="Mindestens 6 Zeichen"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-          />
-        </label>
+        {mode !== 'reset' ? (
+          <label className="field slim-field">
+            <span>Passwort</span>
+            <input
+              type="password"
+              autoComplete={mode === 'sign-in' ? 'current-password' : 'new-password'}
+              placeholder="Mindestens 6 Zeichen"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+            />
+          </label>
+        ) : (
+          <p className="muted small-text">Wir schicken dir einen Link, mit dem du ein neues Passwort setzt.</p>
+        )}
         <button className="primary-button" type="submit" disabled={busy}>
-          {busy ? 'Prüft…' : mode === 'sign-in' ? 'Einloggen' : 'Konto erstellen'}
+          {busy ? 'Prüft…' : mode === 'sign-in' ? 'Einloggen' : mode === 'sign-up' ? 'Konto erstellen' : 'Link schicken'}
         </button>
       </form>
+
+      {mode === 'sign-in' ? (
+        <button className="link-button auth-forgot" type="button" onClick={() => switchMode('reset')}>
+          Passwort vergessen?
+        </button>
+      ) : mode === 'reset' ? (
+        <button className="link-button auth-forgot" type="button" onClick={() => switchMode('sign-in')}>
+          Zurück zum Einloggen
+        </button>
+      ) : null}
 
       {notice ? <p className="success-text">{notice}</p> : null}
       {error ? <p className="error-text">{error}</p> : null}

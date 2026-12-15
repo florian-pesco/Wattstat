@@ -3,12 +3,14 @@
 // only if it is an announcer (or the table plays open). Blind bots infer Schlag/Trumpf candidates
 // from trick outcomes, like a human "Blinder" does.
 import { cardPower, cardRole, nextRandom, RANKS, rankValue, sameCard, SUITS, trickWinnerIndex } from './cards.ts';
-import { applyAction, knowsAnnouncement, legalActions, nextBotActor, teamOf } from './rules.ts';
+import { applyAction, knowsAnnouncement, legalActions, nextBotActor, teamOf, weliTrump } from './rules.ts';
 import type { Action, Card, EngineEvent, MatchState, Outcome, Rank, Seat, Suit } from './types.ts';
 
 interface Candidate {
   schlag: Rank;
   trumpf: Suit;
+  /** Table option "Weli = kleinster Trumpf" (same for every candidate, carried along for the power functions). */
+  weli: boolean;
 }
 
 const MAX_BOT_STEPS = 400;
@@ -21,8 +23,9 @@ function botRandom(state: MatchState, seat: number, salt: number): number {
 /** Schlag/Trumpf combinations consistent with what `seat` has observed this round. */
 export function candidateAnnouncements(state: MatchState, seat: Seat): Candidate[] {
   const round = state.round;
+  const weli = weliTrump(state);
   if (knowsAnnouncement(state, seat) && round.schlag && round.trumpf) {
-    return [{ schlag: round.schlag, trumpf: round.trumpf }];
+    return [{ schlag: round.schlag, trumpf: round.trumpf, weli }];
   }
   const hand = round.hands[seat];
   const candidates: Candidate[] = [];
@@ -33,19 +36,19 @@ export function candidateAnnouncements(state: MatchState, seat: Seat): Candidate
     if (mine >= copies) continue;
     for (const trumpf of SUITS) {
       const consistent = round.tricks.every((trick) => {
-        const index = trickWinnerIndex(trick.cards.map((c) => c.card), schlag, trumpf);
+        const index = trickWinnerIndex(trick.cards.map((c) => c.card), schlag, trumpf, weli);
         return trick.cards[index].seat === trick.winner;
       });
-      if (consistent) candidates.push({ schlag, trumpf });
+      if (consistent) candidates.push({ schlag, trumpf, weli });
     }
   }
-  return candidates.length > 0 ? candidates : RANKS.flatMap((schlag) => SUITS.map((trumpf) => ({ schlag, trumpf })));
+  return candidates.length > 0 ? candidates : RANKS.flatMap((schlag) => SUITS.map((trumpf) => ({ schlag, trumpf, weli })));
 }
 
 /** Expected "rank in the game" of a card across candidates, 0..500. */
 function strength(card: Card, candidates: Candidate[]): number {
   let total = 0;
-  for (const c of candidates) total += cardPower(card, 0, card.suit, c.schlag, c.trumpf);
+  for (const c of candidates) total += cardPower(card, 0, card.suit, c.schlag, c.trumpf, c.weli);
   return total / candidates.length;
 }
 
@@ -63,13 +66,13 @@ function chooseSchlag(hand: Card[]): Rank {
   return best;
 }
 
-function chooseTrumpf(hand: Card[], schlag: Rank): Suit {
+function chooseTrumpf(hand: Card[], schlag: Rank, weli: boolean): Suit {
   let best: Suit = hand[0].suit;
   let bestScore = -1;
   for (const suit of new Set(hand.map((c) => c.suit))) {
     let score = 0;
     for (const card of hand) {
-      const role = cardRole(card, schlag, suit);
+      const role = cardRole(card, schlag, suit, weli);
       score += role === 'guter' ? 7 : role === 'rechter' ? 6 : role === 'blinder' ? 3 : role === 'trumpf' ? 1.5 + rankValue(card.rank) / 8 : 0;
     }
     if (score > bestScore) {
@@ -109,11 +112,11 @@ function choosePlay(state: MatchState, seat: Seat, legal: Card[], candidates: Ca
   let partnerWinning = 0;
   const winChance = new Map<Card, number>();
   for (const cand of candidates) {
-    const powers = trick.map((t, i) => cardPower(t.card, i, ledSuit, cand.schlag, cand.trumpf));
+    const powers = trick.map((t, i) => cardPower(t.card, i, ledSuit, cand.schlag, cand.trumpf, cand.weli));
     const bestIndex = powers.indexOf(Math.max(...powers));
     if (teamOf(trick[bestIndex].seat) === teamOf(seat)) partnerWinning += 1;
     for (const card of legal) {
-      const power = cardPower(card, trick.length, ledSuit, cand.schlag, cand.trumpf);
+      const power = cardPower(card, trick.length, ledSuit, cand.schlag, cand.trumpf, cand.weli);
       if (power > powers[bestIndex]) winChance.set(card, (winChance.get(card) ?? 0) + 1);
     }
   }
@@ -127,14 +130,14 @@ function choosePlay(state: MatchState, seat: Seat, legal: Card[], candidates: Ca
 }
 
 /** How good a hand is for announcing: the best Schlag/Trumpf it could name (Schlag fixed if already known). ~0..25 */
-export function announceStrength(hand: Card[], knownSchlag: Rank | null): number {
+export function announceStrength(hand: Card[], knownSchlag: Rank | null, weli = false): number {
   const ranks = knownSchlag ? [knownSchlag] : [...new Set(hand.map((c) => c.rank))];
   let best = 0;
   for (const schlag of ranks) {
     for (const trumpf of new Set(hand.map((c) => c.suit))) {
       let score = 0;
       for (const card of hand) {
-        const role = cardRole(card, schlag, trumpf);
+        const role = cardRole(card, schlag, trumpf, weli);
         score += role === 'guter' ? 7 : role === 'rechter' ? 6 : role === 'blinder' ? 3.5 : role === 'trumpf' ? 1.5 + rankValue(card.rank) / 8 : 0;
       }
       best = Math.max(best, score);
@@ -150,16 +153,16 @@ export function botAction(state: MatchState, seat: Seat): Action {
 
   if (legal.canAnswerSchoenere) {
     // They want new cards because theirs are poor. Swap only if mine are poor too.
-    const mine = announceStrength(hand, round.phase === 'trumpf' ? round.schlag : null);
+    const mine = announceStrength(hand, round.phase === 'trumpf' ? round.schlag : null, weliTrump(state));
     return mine < 10.5 || (mine < 13 && botRandom(state, seat, 23) < 0.35) ? { type: 'schoenere_accept' } : { type: 'schoenere_decline' };
   }
   if (legal.canSchoenere) {
-    const mine = announceStrength(hand, round.phase === 'trumpf' ? round.schlag : null);
+    const mine = announceStrength(hand, round.phase === 'trumpf' ? round.schlag : null, weliTrump(state));
     if (mine < 5.5 && botRandom(state, seat, 29) < 0.7) return { type: 'schoenere' };
   }
 
   if (legal.schlagOptions.length > 0) return { type: 'schlag', rank: chooseSchlag(hand) };
-  if (legal.trumpfOptions.length > 0) return { type: 'trumpf', suit: chooseTrumpf(hand, round.schlag!) };
+  if (legal.trumpfOptions.length > 0) return { type: 'trumpf', suit: chooseTrumpf(hand, round.schlag!, weliTrump(state)) };
 
   const candidates = candidateAnnouncements(state, seat);
   const team = teamOf(seat);

@@ -34,7 +34,7 @@ export function RulesPage() {
           <li>Dann sagt der Geber den <strong>Trumpf</strong> an (eine Farbe), ebenfalls nur eine Farbe, die er hat.</li>
           <li>
             Beim <strong>Blindwatten</strong> wissen das nur die beiden Ansager. Ihre Partner sind „blind“ und müssen es aus
-            dem Spiel lesen. Offen gespielt wissen es alle.
+            dem Spiel lesen – und nehmen ihre Karten erst nach der Ansage auf. Offen gespielt wissen es alle.
           </li>
           <li>Der Schlag-Ansager spielt die erste Karte aus.</li>
         </ol>
@@ -66,6 +66,10 @@ export function RulesPage() {
           <li><strong>Trümpfe</strong> nach Rang: Ass, König, Ober, Unter, 10 … 7 (und der Weli, wenn Schell Trumpf ist).</li>
           <li>Sonst gewinnt die höchste Karte der ausgespielten Farbe. Alles andere sticht nicht.</li>
           <li>Wird der Weli als Schlag angesagt, ist er der einzige Schlag und zugleich der Rechte – ohne Guten.</li>
+          <li>
+            Tischoption <strong>Weli = kleinster Trumpf</strong>: der Weli zählt dann in jeder Trumpffarbe als kleinster
+            Trumpf (unter dem 7er) und muss bei Trumpfzwang mit zugegeben werden. Standard ist „kleinster Schell“.
+          </li>
         </ol>
       </div>
 
@@ -95,6 +99,11 @@ export function RulesPage() {
             <strong>Hausregel</strong> (wie im Wattblock): Steht das führende Team 2 Punkte vor dem Ziel und hat mindestens 3
             Vorsprung, spielen die anderen automatisch auf 3 („3 gestrichen“); 1 Punkt vor dem Ziel mit mindestens 4 Vorsprung
             automatisch auf 4. Halten oder gehen – wer geht, schenkt 2 Punkte.
+          </li>
+          <li>
+            Entscheiden darf der <strong>Ansager des gestrichenen Teams</strong>, und zwar wenn er zum ersten Mal selbst dran
+            ist: der Schlag-Ansager vor seiner ersten Karte, der Trumpf-Ansager (Geber) erst am Ende des ersten Stichs, wenn er
+            schon drei Karten gesehen hat.
           </li>
           <li>
             <strong>watten.org-Regel</strong> (Tischoption): ist ein Team gestrichen und führt mit mindestens 4 Punkten, wird

@@ -1,26 +1,41 @@
 // Presentation pacing for the table. The engine (and the server) can apply several moves at once, e.g. three
 // bots answering your card in one go. This hook diffs consecutive player views and replays what happened
-// step by step: one card at a time, a pause on each finished trick, speech bubbles for calls, and a
-// round-end reveal that waits for the player. It never changes game state, only what is on show.
+// step by step: the deal, one card at a time, a pause on each finished trick, speech bubbles for calls, and a
+// round result on the felt. It never changes game state, only what is on show.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { RANK_NAME, SUIT_LABEL } from '../engine/cards.ts';
 import type { PlayerView, RoundSummary, Seat, Team, TrickCard } from '../engine/types.ts';
 
 export const PACE = {
-  card: 950,
-  ownCard: 500,
-  trickHold: 2100,
-  trickCollect: 450,
-  say: 1150,
-  roundAuto: 9000,
-  bubble: 2200,
+  /** Another player's card lands on the felt. */
+  card: 1250,
+  ownCard: 450,
+  trickHold: 1900,
+  trickCollect: 550,
+  /** A call (Schlag, Trumpf, Bieten, Halten…) stays alone on stage this long. */
+  say: 1500,
+  bubble: 2600,
+  /** The round result on the felt continues by itself after this long. */
+  roundAuto: 6500,
+  /** Dealing animation (cards flying to the seats). */
+  deal: 1100,
+  /** How long the dealer may play with the deck before it deals itself. */
+  shuffleWait: 8000,
 };
 
 export type Step =
   | { kind: 'card'; cards: TrickCard[]; mine: boolean }
   | { kind: 'trick'; cards: TrickCard[]; winner: Seat; tricksWon: Record<Team, number> }
-  | { kind: 'say'; seat: Seat | null; text: string; hot?: boolean }
-  | { kind: 'round'; summary: RoundSummary };
+  | { kind: 'say'; seat: Seat | null; text: string; hot?: boolean; bids?: number; stake?: number }
+  | { kind: 'round'; summary: RoundSummary }
+  | { kind: 'deal'; dealer: Seat };
+
+export interface Dealing {
+  dealer: Seat;
+  /** You deal: the deck waits for you to shuffle and deal (or deals itself after a while). */
+  interactive: boolean;
+  phase: 'deck' | 'dealing';
+}
 
 export interface Stage {
   /** Cards on the felt while replaying (null = show the live trick). */
@@ -30,9 +45,26 @@ export interface Stage {
   tricksWon: Record<Team, number> | null;
   scores: Record<Team, number> | null;
   round: RoundSummary | null;
+  /** Between a round's end and the new deal nobody holds cards. */
+  hideCards: boolean;
+  dealing: Dealing | null;
+  /** How many of this round's bids are already announced (null = all). */
+  bids: number | null;
+  stake: number | null;
 }
 
-const IDLE: Stage = { trick: null, winner: null, collecting: false, tricksWon: null, scores: null, round: null };
+const IDLE: Stage = {
+  trick: null,
+  winner: null,
+  collecting: false,
+  tricksWon: null,
+  scores: null,
+  round: null,
+  hideCards: false,
+  dealing: null,
+  bids: null,
+  stake: null,
+};
 
 function schlagText(view: PlayerView): string {
   return view.round.schlag ? `${RANK_NAME[view.round.schlag]}!` : 'Schlag!';
@@ -40,6 +72,11 @@ function schlagText(view: PlayerView): string {
 
 function trumpfText(view: PlayerView): string {
   return view.round.trumpf ? `${SUIT_LABEL[view.round.trumpf]}!` : 'Trumpf!';
+}
+
+function nameOf(view: PlayerView, seat: Seat, capital = true): string {
+  if (seat === view.mySeat) return capital ? 'Du' : 'du';
+  return view.seats[seat].name;
 }
 
 /** Calls made between two views of the same round (announcements, Schönere, bids). */
@@ -67,16 +104,23 @@ function callSteps(prev: PlayerView['round'] | null, next: PlayerView): Step[] {
     steps.push({ kind: 'say', seat: round.trumpfSeat, text: trumpfText(next) });
   }
 
-  const pending = round.pendingBid;
-  if (pending && (!prev?.pendingBid || prev.pendingBid.to !== pending.to)) {
-    steps.push(
-      pending.auto || pending.seat === null
-        ? { kind: 'say', seat: null, text: `Gestrichen – es geht automatisch um ${pending.to}`, hot: true }
-        : { kind: 'say', seat: pending.seat, text: `Bieten – ${pending.to}!`, hot: true },
-    );
-  }
+  // Bids, in order, each with its own call. `bids` lets the table show the bid marker in step with the call.
+  const bids = round.bids ?? [];
+  const before = prev?.bids?.length ?? 0;
+  bids.slice(before).forEach((bid, i) => {
+    const count = before + i + 1;
+    if (bid.auto) {
+      const deferred = round.deferredBid ?? (round.pendingBid?.auto ? round.pendingBid : null);
+      const decider = deferred?.decider ?? null;
+      const who = decider === null || decider === undefined ? '' : ` – ${nameOf(next, decider)} ${decider === next.mySeat ? 'entscheidest' : 'entscheidet'} beim ersten Zug`;
+      steps.push({ kind: 'say', seat: null, text: `Gestrichen: es geht um ${bid.to}${who}`, hot: true, bids: count });
+    } else if (bid.seat !== null) {
+      steps.push({ kind: 'say', seat: bid.seat, text: `Bieten – ${bid.to}!`, hot: true, bids: count });
+    }
+  });
+
   if (prev && round.stake > prev.stake) {
-    steps.push({ kind: 'say', seat: null, text: `Gehalten – es geht um ${round.stake}`, hot: true });
+    steps.push({ kind: 'say', seat: null, text: `Gehalten – es geht um ${round.stake}`, hot: true, stake: round.stake });
   }
   return steps;
 }
@@ -107,12 +151,26 @@ function cardSteps(prev: PlayerView, next: PlayerView, me: Seat): Step[] {
   return steps;
 }
 
+/** A new round: deal, then whatever already happened in it. */
+function newRoundSteps(next: PlayerView, me: Seat): Step[] {
+  const steps: Step[] = [{ kind: 'deal', dealer: next.round.dealer }, ...callSteps(null, next)];
+  if (next.round.trickWinners.length === 0) {
+    let cards: TrickCard[] = [];
+    for (const tc of next.round.current.cards) {
+      cards = [...cards, tc];
+      steps.push({ kind: 'card', cards, mine: tc.seat === me });
+    }
+  }
+  return steps;
+}
+
 export function diffViews(prev: PlayerView, next: PlayerView): Step[] {
   if (next.version <= prev.version) return [];
   const me = next.mySeat;
   const finished = next.history.length - prev.history.length;
 
   if (finished === 0 && prev.round.number === next.round.number) {
+    // Bid and card order inside one update is not recorded; calls first, then cards, reads naturally.
     return [...callSteps(prev.round, next), ...cardSteps(prev, next, me)];
   }
 
@@ -138,19 +196,21 @@ export function diffViews(prev: PlayerView, next: PlayerView): Step[] {
     }
     // Rounds can also end without anyone at this seat acting (e.g. bots folding an automatic bid).
     for (const s of summaries) steps.push({ kind: 'round', summary: s });
-    if (next.gamePhase === 'playing') {
-      steps.push(...callSteps(null, next));
-      if (next.round.trickWinners.length === 0) {
-        let cards: TrickCard[] = [];
-        for (const tc of next.round.current.cards) {
-          cards = [...cards, tc];
-          steps.push({ kind: 'card', cards, mine: tc.seat === me });
-        }
-      }
-    }
+    if (next.gamePhase === 'playing') steps.push(...newRoundSteps(next, me));
     return steps;
   }
   return [];
+}
+
+/** First view of a table that has just been dealt: show the deal too. */
+export function isFreshDeal(view: PlayerView): boolean {
+  return (
+    view.gamePhase === 'playing' &&
+    view.history.length === 0 &&
+    view.version <= 3 &&
+    view.round.phase !== 'play' &&
+    (view.round.redeals ?? 0) === 0
+  );
 }
 
 export interface Pacing {
@@ -160,6 +220,8 @@ export interface Pacing {
   /** True while the replay is still catching up with the live state: lock the controls. */
   busy: boolean;
   dismissRound: () => void;
+  /** The dealer is done shuffling: deal now. */
+  deal: () => void;
 }
 
 export function useTablePacing(view: PlayerView): Pacing {
@@ -167,13 +229,15 @@ export function useTablePacing(view: PlayerView): Pacing {
   const queue = useRef<Step[]>([]);
   const timer = useRef<number | undefined>(undefined);
   const running = useRef(false);
-  const waitingRound = useRef(false);
+  const waiting = useRef<'round' | 'deck' | null>(null);
   const bubbleTimers = useRef<Record<string, number>>({});
   const bubbleId = useRef(0);
   const [stage, setStage] = useState<Stage>(IDLE);
   const [busy, setBusy] = useState(false);
   const [bubbles, setBubbles] = useState<Pacing['bubbles']>({});
   const [banner, setBanner] = useState<Pacing['banner']>(null);
+  const dealRef = useRef<() => void>(() => undefined);
+  const me = view.mySeat;
 
   const say = useCallback((seat: Seat | null, text: string, hot = false) => {
     const id = ++bubbleId.current;
@@ -189,6 +253,7 @@ export function useTablePacing(view: PlayerView): Pacing {
 
   const advance = useCallback(() => {
     window.clearTimeout(timer.current);
+    waiting.current = null;
     const step = queue.current.shift();
     if (!step) {
       running.current = false;
@@ -218,33 +283,87 @@ export function useTablePacing(view: PlayerView): Pacing {
         break;
       case 'say':
         say(step.seat, step.text, step.hot);
+        setStage((s) => ({
+          ...s,
+          bids: step.bids ?? s.bids,
+          stake: step.stake ?? s.stake,
+        }));
         next(PACE.say);
         break;
       case 'round':
-        waitingRound.current = true;
-        setStage((s) => ({ ...s, trick: [], winner: null, collecting: false, round: step.summary, scores: step.summary.scoresAfter }));
+        waiting.current = 'round';
+        setStage((s) => ({
+          ...s,
+          trick: [],
+          winner: null,
+          collecting: false,
+          round: step.summary,
+          scores: step.summary.scoresAfter,
+          hideCards: true,
+          bids: 0,
+          stake: 2,
+        }));
         timer.current = window.setTimeout(() => {
-          if (waitingRound.current) {
-            waitingRound.current = false;
+          if (waiting.current === 'round') {
             setStage((s) => ({ ...s, round: null, tricksWon: { A: 0, B: 0 } }));
             advance();
           }
         }, PACE.roundAuto);
         break;
+      case 'deal': {
+        const interactive = step.dealer === me;
+        const dealNow = () => {
+          setStage((s) => ({ ...s, round: null, hideCards: true, dealing: { dealer: step.dealer, interactive, phase: 'dealing' } }));
+          timer.current = window.setTimeout(() => {
+            setStage((s) => ({ ...s, hideCards: false, dealing: null, tricksWon: { A: 0, B: 0 }, scores: null }));
+            advance();
+          }, PACE.deal);
+        };
+        if (interactive) {
+          waiting.current = 'deck';
+          setStage((s) => ({ ...s, round: null, hideCards: true, bids: 0, stake: 2, dealing: { dealer: step.dealer, interactive, phase: 'deck' } }));
+          timer.current = window.setTimeout(() => {
+            if (waiting.current === 'deck') {
+              waiting.current = null;
+              dealNow();
+            }
+          }, PACE.shuffleWait);
+          dealRef.current = () => {
+            if (waiting.current !== 'deck') return;
+            waiting.current = null;
+            window.clearTimeout(timer.current);
+            dealNow();
+          };
+        } else {
+          setStage((s) => ({ ...s, bids: 0, stake: 2 }));
+          dealNow();
+        }
+        break;
+      }
     }
-  }, [say]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [say, me]);
 
   const dismissRound = useCallback(() => {
-    if (!waitingRound.current) return;
-    waitingRound.current = false;
+    if (waiting.current !== 'round') return;
+    waiting.current = null;
     setStage((s) => ({ ...s, round: null, tricksWon: { A: 0, B: 0 } }));
     advance();
   }, [advance]);
 
+  const deal = useCallback(() => dealRef.current(), []);
+
   useEffect(() => {
     const prev = prevRef.current;
     prevRef.current = view;
-    if (!prev) return;
+    if (!prev) {
+      if (isFreshDeal(view)) {
+        // The calls already made are on show in the live view; only the deal needs replaying.
+        queue.current.push({ kind: 'deal', dealer: view.round.dealer });
+        advance();
+      }
+      return;
+    }
     if (prev.mySeat !== view.mySeat || view.version < prev.version) {
       queue.current = [];
       return;
@@ -258,6 +377,8 @@ export function useTablePacing(view: PlayerView): Pacing {
         trick: prev.round.current.cards,
         tricksWon: prev.round.tricksWon,
         scores: prev.scores,
+        bids: prev.round.bids?.length ?? 0,
+        stake: prev.round.stake,
       }));
     }
     queue.current.push(...steps);
@@ -266,11 +387,16 @@ export function useTablePacing(view: PlayerView): Pacing {
 
   useEffect(
     () => () => {
+      // Reset completely: a remount (React StrictMode, route change) starts the replay from scratch.
       window.clearTimeout(timer.current);
       Object.values(bubbleTimers.current).forEach((t) => window.clearTimeout(t));
+      queue.current = [];
+      running.current = false;
+      waiting.current = null;
+      prevRef.current = null;
     },
     [],
   );
 
-  return { stage, bubbles, banner, busy, dismissRound };
+  return { stage, bubbles, banner, busy, dismissRound, deal };
 }

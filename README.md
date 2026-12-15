@@ -6,8 +6,8 @@ Watten with friends, the South Tyrolean way. Wattstat started as a digital **Wat
 
 | Area | What it does | Account needed |
 |---|---|---|
-| **Spielen** (`/`) | Open a table (target 11/15/18, Blind/Offen, gestrichen rule) and share the code or link. Friends join by code or link. Fill seats with bots, swap seats, start. | yes |
-| **Online table** (`/tisch/:code`) | Server-authoritative play with realtime updates: Schlag/Trumpf announcing, bidding (Bieten/Halten/Gehen), Trumpfzwang enforced, Blindwatten privacy, automatic gestrichen bids, trick and round animations, a live mini-Wattblock, a bot takeover for players who drop out (and reclaiming the seat), and a rematch. Finished games go into everyone's history and stats. | yes |
+| **Spielen** (`/`) | Open a table (target 11/15/18, Blind/Offen, gestrichen rule, Weli as lowest Schell or lowest trump) and share the code or link. Friends join by code or link. Fill seats with bots, swap seats, start. | yes |
+| **Online table** (`/tisch/:code`) | Server-authoritative play with realtime updates: Schlag/Trumpf announcing, bidding (Bieten/Halten/Gehen), Trumpfzwang enforced, Blindwatten privacy, automatic gestrichen bids, trick and round animations, a live mini-Wattblock, a bot takeover for players who drop out (and reclaiming the seat), and a rematch. Cards can be tapped or dragged onto the felt; the dealer can shuffle the deck for show before dealing (the server shuffles for real). Finished games go into everyone's history and stats. | yes |
 | **Üben** (`/ueben`) | Practice against 3 bots, fully in the browser. Survives reloads. | no |
 | **Block** (`/block`) | The original Wattblock for real-table games. Guest mode stores games in localStorage. | no |
 | **Stammtisch** (`/stammtisch`) | Friends (search, request, accept), a feed of your and your friends' posts with photo upload (compressed client-side) and an attached game result, "Prost" likes, and friends' summary stats. | yes |
@@ -61,7 +61,7 @@ Unchanged: push → GitHub Actions (engine sync check, function type-check, test
 - **Engine:** 25 unit tests (ranking, Weli, announcing, blind privacy, Trumpfzwang incl. exemptions, bidding/fold/gestrichen in both rule variants, auto-bid, determinism, replay from the event log, bot inference), plus 150 simulated bot games ending with consistent scores.
 - **Server handler:** 7 tests against an in-memory DB that emulates `commit_match_state`. They cover a full 2-human + 2-bot game, privacy of the views, stale versions, recorded games, simultaneous actions (no holes in the event log), double join, simultaneous rematch, the takeover policy, and leaving mid-game.
 - **Production DB:** migrations applied; existing data intact (23 games, 241 rounds). `commit_match_state` exercised in a rolled-back transaction. The forced-friendship attack from the review was replayed as a signed-in user and is now denied. Strangers see no tables. Security advisor is clean apart from intentional RPCs.
-- **Edge function `match`:** deployed (v2) from the bundle; it answers 401 without login.
+- **Edge function `match`:** deployed (v3, engine 2026.12.11-2) from the bundle; it answers 401 without login. The `table-overhaul` branch needs engine 2026.12.15-1: redeploy (`npm run bundle-function`, then `npx supabase functions deploy match --no-verify-jwt`) together with the client.
 - **Browser (headless Chromium, production build):** a complete practice game played by clicking (announcing, bidding, holding, 29 card plays) and state that survives a reload; screenshots of all pages on desktop and mobile.
 
 ### Not verified, please check with real accounts

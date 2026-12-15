@@ -24,6 +24,7 @@ export function HomePage() {
   const [target, setTarget] = useState<number>(15);
   const [blind, setBlind] = useState(true);
   const [gestrichenRule, setGestrichenRule] = useState<'house' | 'vier'>('house');
+  const [weli, setWeli] = useState<'schell' | 'trumpf'>('schell');
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,7 +44,7 @@ export function HomePage() {
     setBusy(true);
     setError(null);
     try {
-      const result = await matchApi.create(target, { blind, gestrichenRule });
+      const result = await matchApi.create(target, { blind, gestrichenRule, weli });
       navigate(`/tisch/${result.code}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Tisch konnte nicht erstellt werden.');
@@ -135,6 +136,13 @@ export function HomePage() {
                   <select value={gestrichenRule} onChange={(e) => setGestrichenRule(e.target.value as 'house' | 'vier')}>
                     <option value="house">Hausregel: 3 bzw. 4 gestrichen (wie im Wattblock)</option>
                     <option value="vier">watten.org: automatisch Vier ab 4 Punkten Vorsprung</option>
+                  </select>
+                </label>
+                <label className="field">
+                  <span>Weli</span>
+                  <select value={weli} onChange={(e) => setWeli(e.target.value as 'schell' | 'trumpf')}>
+                    <option value="schell">Kleinster Schell (normale Schellkarte unter dem 7er)</option>
+                    <option value="trumpf">Kleinster Trumpf (zählt in jeder Farbe als Trumpf)</option>
                   </select>
                 </label>
               </div>

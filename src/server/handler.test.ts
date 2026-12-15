@@ -75,11 +75,14 @@ describe('match handler (in-memory DB)', () => {
     // Views are private and never contain other hands.
     const anna0 = viewOf(matchId, ANNA)!;
     const beni0 = viewOf(matchId, BENI)!;
-    expect(anna0.round.hand).toHaveLength(5);
     expect(anna0.mySeat).toBe(0);
     expect(beni0.mySeat).toBe(2);
-    const annaIds = new Set(anna0.round.hand.map((c) => `${c.suit}${c.rank}`));
-    expect(beni0.round.hand.some((c) => annaIds.has(`${c.suit}${c.rank}`))).toBe(false);
+    // Blind table: of the two partners exactly one announces; the other picks up only after the Ansage.
+    const [announcer, blindOne] = anna0.round.handHidden ? [beni0, anna0] : [anna0, beni0];
+    expect(announcer.round.hand).toHaveLength(5);
+    expect(blindOne.round.handHidden).toBe(true);
+    expect(blindOne.round.hand).toHaveLength(0);
+    expect(JSON.stringify(anna0)).not.toContain('"hands"');
     expect(JSON.stringify(beni0)).not.toContain('"hands"');
 
     // Stale versions are rejected.
@@ -207,6 +210,21 @@ describe('match handler (in-memory DB)', () => {
     expect(seqs).toEqual(seqs.map((_, i) => i + 1));
     const state = db.rows('match_states').find((s) => s.match_id === matchId)!.state as MatchState;
     expect(viewOf(matchId, ANNA)!.version).toBe(state.version);
+  });
+
+  it('stores only known table options and always the current gestrichen rule', async () => {
+    const created = await call(ANNA, {
+      op: 'create',
+      targetScore: 11,
+      options: { blind: false, gestrichenRule: 'vier', weli: 'trumpf', autoBidAnswer: 'ansage', evil: 1 },
+    });
+    const { matchId } = created.body as { matchId: string };
+    const options = db.rows('matches').find((m) => m.id === matchId)?.options;
+    expect(options).toEqual({ blind: false, gestrichenRule: 'vier', weli: 'trumpf', autoBidAnswer: 'first_turn' });
+
+    const plain = await call(ANNA, { op: 'create', targetScore: 11, options: { weli: 'nonsense' } });
+    const plainId = (plain.body as { matchId: string }).matchId;
+    expect(db.rows('matches').find((m) => m.id === plainId)?.options).toMatchObject({ weli: 'schell', blind: true });
   });
 
   it('creates exactly one rematch even when both click at once', async () => {

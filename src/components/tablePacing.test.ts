@@ -70,4 +70,34 @@ describe('table pacing', () => {
     }
     throw new Error('never got to play a card');
   });
+
+  it('deals the next round after a round end and numbers the bid calls', () => {
+    let sawDeal = false;
+    let sawBid = false;
+    for (let seed = 1; seed <= 15; seed++) {
+      let state = table(seed);
+      for (let step = 0; step < 60 && state.phase === 'playing'; step++) {
+        const before = projectView(state, 0);
+        state = humanMove(state);
+        const after = projectView(state, 0);
+        const steps = diffViews(before, after);
+        const roundAt = steps.findIndex((s) => s.kind === 'round');
+        if (roundAt >= 0 && after.gamePhase === 'playing' && after.history.length > before.history.length) {
+          const deal = steps.findIndex((s) => s.kind === 'deal');
+          expect(deal).toBeGreaterThan(roundAt);
+          sawDeal = true;
+        }
+        const bidCalls = steps.filter((s) => s.kind === 'say' && s.bids != null);
+        if (before.round.number !== after.round.number) continue;
+        bidCalls.forEach((s, i) => {
+          if (s.kind !== 'say') return;
+          expect(s.bids).toBeGreaterThan(before.round.bids?.length ?? 0);
+          if (i > 0) expect(s.bids).toBeGreaterThan((bidCalls[i - 1] as { bids: number }).bids);
+          sawBid = true;
+        });
+      }
+    }
+    expect(sawDeal).toBe(true);
+    expect(sawBid).toBe(true);
+  });
 });
