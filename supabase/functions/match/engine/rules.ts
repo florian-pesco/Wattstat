@@ -10,6 +10,7 @@ import type {
   LegalActions,
   MatchState,
   Outcome,
+  PendingBid,
   Rank,
   RoundState,
   Seat,
@@ -22,13 +23,20 @@ import type {
 export class EngineError extends Error {}
 
 /** Bump when rules or bot behaviour change; logged in match_start so datasets stay interpretable. */
-export const ENGINE_VERSION = '2026.12.11-2';
+export const ENGINE_VERSION = '2026.12.15-1';
 
 export const BASE_STAKE = 2;
 export const MAX_STAKE = 15;
 export const TRICKS_TO_WIN = 3;
 
-export const DEFAULT_OPTIONS: TableOptions = { blind: true, gestrichenRule: 'house' };
+export const DEFAULT_OPTIONS: TableOptions = { blind: true, gestrichenRule: 'house', weli: 'schell', autoBidAnswer: 'first_turn' };
+
+/** Options of tables created before an option existed; replays of old logs must use these. */
+export const LEGACY_OPTIONS: Pick<TableOptions, 'weli' | 'autoBidAnswer'> = { weli: 'schell', autoBidAnswer: 'ansage' };
+
+export function weliTrump(state: Pick<MatchState, 'options'>): boolean {
+  return state.options.weli === 'trumpf';
+}
 
 export function teamOf(seat: number): Team {
   return seat % 2 === 0 ? 'A' : 'B';
@@ -132,6 +140,7 @@ function dealRound(state: MatchState, dealer: Seat, number: number): EngineEvent
     stake: BASE_STAKE,
     lastBidTeam: null,
     pendingBid: null,
+    deferredBid: null,
     bids: [],
     schoenere: null,
     schoenereAsked: [],
@@ -166,6 +175,7 @@ function bidBlockedReason(state: MatchState, seat: Seat): string | null {
   const team = teamOf(seat);
   if (state.phase !== 'playing' || round.phase !== 'play') return 'Bieten geht erst nach der Ansage.';
   if (round.pendingBid) return 'Es läuft schon ein Gebot.';
+  if (round.deferredBid) return `Es geht schon automatisch um ${round.deferredBid.to}.`;
   if (isGestrichen(state.scores[team], state.targetScore)) return 'Ihr seid gestrichen – bieten verboten.';
   if (round.lastBidTeam === team) return 'Ihr habt zuletzt geboten – jetzt sind die anderen dran.';
   if (round.stake >= MAX_STAKE) return 'Höher geht es nicht.';
@@ -183,10 +193,11 @@ export function legalCards(state: MatchState, seat: Seat): Card[] {
   const led = round.current.cards[0].card;
   // Trumpfzwang: when a trump is led, players who know the trump (the announcers in Blindwatten, everyone
   // in open play) must play a trump or beat it with a Schlag. Rechter and Guter can never be forced out.
-  if (!isTrumpLead(led, schlag, trumpf) || !knowsAnnouncement(state, seat)) return [...hand];
+  const weli = weliTrump(state);
+  if (!isTrumpLead(led, schlag, trumpf, weli) || !knowsAnnouncement(state, seat)) return [...hand];
   // The duty is triggered by holding a plain trump. Then any trump, a Blinde (stechen), the Rechter or the Guter
   // may be played. Rechter/Guter alone never force anything, and neither does a Blinde alone.
-  const roles = hand.map((card) => cardRole(card, schlag, trumpf));
+  const roles = hand.map((card) => cardRole(card, schlag, trumpf, weli));
   if (!roles.includes('trumpf')) return [...hand];
   return hand.filter((_, i) => roles[i] !== 'plain');
 }
@@ -221,11 +232,31 @@ export function legalActions(state: MatchState, seat: Seat): LegalActions {
       playing && !asking && round.phase === 'trumpf' && round.trumpfSeat === seat ? uniqueSuits(hand) : [],
     canBid: blocked === null,
     bidBlockedReason: blocked,
-    canRespond: playing && round.phase === 'play' && round.pendingBid !== null && round.pendingBid.team !== team,
+    canRespond: playing && round.phase === 'play' && mayAnswerBid(round.pendingBid, seat),
     canGiveUp: playing && round.phase === 'play',
     canSchoenere: canAskSchoenere(state, seat),
     canAnswerSchoenere: playing && round.schoenere?.to === seat,
   };
+}
+
+/** May `seat` answer this bid? Opponents of the bidding team; for a deferred automatic bid only its decider. */
+function mayAnswerBid(pending: PendingBid | null | undefined, seat: Seat): boolean {
+  if (!pending || pending.team === teamOf(seat)) return false;
+  return pending.decider === undefined || pending.decider === null || pending.decider === seat;
+}
+
+/** Seats that may answer the pending bid. */
+function answeringSeats(pending: PendingBid): Seat[] {
+  return ([0, 1, 2, 3] as Seat[]).filter((seat) => mayAnswerBid(pending, seat));
+}
+
+/** A deferred automatic bid becomes due as soon as its decider is on turn. */
+function releaseDeferredBid(round: RoundState): EngineEvent[] {
+  const deferred = round.deferredBid;
+  if (!deferred || round.phase !== 'play' || round.pendingBid || round.turn !== deferred.decider) return [];
+  round.deferredBid = null;
+  round.pendingBid = deferred;
+  return [{ seat: null, type: 'auto_bid_due', payload: { team: deferred.team, to: deferred.to, decider: deferred.decider } }];
 }
 
 function uniqueRanks(hand: Card[]): Rank[] {
@@ -313,10 +344,18 @@ export function applyAction(input: MatchState, seat: number, action: Action): Ou
       events.push({ seat: s, type: 'trumpf', payload: { suit: action.suit, controller } });
       const auto = automaticBid(state.scores, state.targetScore, state.options.gestrichenRule);
       if (auto) {
-        round.pendingBid = { team: auto.team, seat: null, to: auto.to, auto: true };
         round.lastBidTeam = auto.team;
         round.bids.push({ team: auto.team, seat: null, to: auto.to, auto: true, accepted: null });
-        events.push({ seat: null, type: 'auto_bid', payload: { team: auto.team, to: auto.to } });
+        if (state.options.autoBidAnswer === 'first_turn') {
+          // The gestrichen team's announcer answers on their first turn (the Trumpf announcer plays last in trick 1).
+          const decider = teamOf(round.schlagSeat) === auto.team ? round.trumpfSeat : round.schlagSeat;
+          round.deferredBid = { team: auto.team, seat: null, to: auto.to, auto: true, decider };
+          events.push({ seat: null, type: 'auto_bid', payload: { team: auto.team, to: auto.to, decider } });
+          events.push(...releaseDeferredBid(round));
+        } else {
+          round.pendingBid = { team: auto.team, seat: null, to: auto.to, auto: true };
+          events.push({ seat: null, type: 'auto_bid', payload: { team: auto.team, to: auto.to } });
+        }
       }
       break;
     }
@@ -333,6 +372,7 @@ export function applyAction(input: MatchState, seat: number, action: Action): Ou
     case 'hold': {
       const pending = round.pendingBid;
       if (round.phase !== 'play' || !pending || pending.team === team) throw new EngineError('Es gibt kein Gebot zu halten.');
+      if (!mayAnswerBid(pending, s)) throw new EngineError('Das entscheidet euer Ansager.');
       round.stake = pending.to;
       round.pendingBid = null;
       round.bids[round.bids.length - 1].accepted = true;
@@ -342,6 +382,7 @@ export function applyAction(input: MatchState, seat: number, action: Action): Ou
     case 'fold': {
       const pending = round.pendingBid;
       if (round.phase !== 'play' || !pending || pending.team === team) throw new EngineError('Es gibt kein Gebot zum Ablehnen.');
+      if (!mayAnswerBid(pending, s)) throw new EngineError('Das entscheidet euer Ansager.');
       round.bids[round.bids.length - 1].accepted = false;
       events.push({ seat: s, type: 'fold', payload: { pointsToBidder: round.stake, controller } });
       round.pendingBid = null;
@@ -352,6 +393,7 @@ export function applyAction(input: MatchState, seat: number, action: Action): Ou
       if (round.phase !== 'play') throw new EngineError('Aufgeben geht erst nach der Ansage.');
       events.push({ seat: s, type: 'give_up', payload: { stake: round.stake, controller } });
       round.pendingBid = null;
+      round.deferredBid = null;
       events.push(...finishRound(state, otherTeam(team), round.stake, 'give_up'));
       break;
     }
@@ -371,6 +413,7 @@ export function applyAction(input: MatchState, seat: number, action: Action): Ou
 
       if (round.current.cards.length < 4) {
         round.turn = nextSeat(s);
+        events.push(...releaseDeferredBid(round));
         break;
       }
 
@@ -378,6 +421,7 @@ export function applyAction(input: MatchState, seat: number, action: Action): Ou
         round.current.cards.map((c) => c.card),
         round.schlag!,
         round.trumpf!,
+        weliTrump(state),
       );
       const winnerSeat = round.current.cards[winnerIndex].seat;
       round.current.winner = winnerSeat;
@@ -390,6 +434,7 @@ export function applyAction(input: MatchState, seat: number, action: Action): Ou
       } else {
         round.current = { leader: winnerSeat, cards: [], winner: null };
         round.turn = winnerSeat;
+        events.push(...releaseDeferredBid(round));
       }
       break;
     }
@@ -438,6 +483,7 @@ function redealAnnouncers(state: MatchState): EngineEvent[] {
 function finishRound(state: MatchState, winner: Team, points: number, reason: 'tricks' | 'fold' | 'give_up'): EngineEvent[] {
   const round = state.round;
   round.phase = 'done';
+  round.deferredBid = null;
   round.result = { winner, points, reason };
   state.lastFinishedTrick = round.tricks[round.tricks.length - 1] ?? null;
   state.scores[winner] += points;
@@ -500,7 +546,7 @@ export function waitingSeats(state: MatchState): Seat[] {
   if (round.phase === 'schlag') return [round.schlagSeat];
   if (round.phase === 'trumpf') return [round.trumpfSeat];
   if (round.phase !== 'play') return [];
-  if (round.pendingBid) return ([0, 1, 2, 3] as Seat[]).filter((seat) => teamOf(seat) !== round.pendingBid!.team);
+  if (round.pendingBid) return answeringSeats(round.pendingBid);
   return [round.turn];
 }
 
@@ -514,7 +560,7 @@ export function nextBotActor(state: MatchState): Seat | null {
   if (round.phase === 'trumpf') return isBot(round.trumpfSeat) ? round.trumpfSeat : null;
   if (round.phase !== 'play') return null;
   if (round.pendingBid) {
-    const responders = ([0, 1, 2, 3] as Seat[]).filter((seat) => teamOf(seat) !== round.pendingBid!.team);
+    const responders = answeringSeats(round.pendingBid);
     // A human partner gets to decide; bots answer only for all-bot teams.
     if (responders.every(isBot)) {
       // Prefer the announcer (the one who knows Schlag/Trumpf).

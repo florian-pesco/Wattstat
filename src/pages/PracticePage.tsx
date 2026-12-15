@@ -1,19 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
 import { GameTable } from '../components/GameTable';
 import { applyAction, botAction, EngineError, newMatchState, nextBotActor, projectView } from '../engine/index.ts';
+import { DEFAULT_OPTIONS } from '../engine/rules.ts';
 import type { Action, MatchState } from '../engine/types.ts';
 
 const STORAGE_KEY = 'wattstat.practice.v1';
 /** Pause before each bot decision. The table additionally paces cards, tricks and calls for display. */
-const BOT_DELAY_MS = 1100;
+const BOT_DELAY_MS = 1500;
 
-function newPracticeGame(blind: boolean, targetScore: 11 | 15 | 18): MatchState {
+function newPracticeGame(blind: boolean, targetScore: 11 | 15 | 18, weli: 'schell' | 'trumpf'): MatchState {
   const seed = crypto.getRandomValues(new Uint32Array(1))[0];
   return newMatchState({
     targetScore,
     seed,
     firstDealer: seed % 4,
-    options: { blind, gestrichenRule: 'house' },
+    options: { ...DEFAULT_OPTIONS, blind, weli },
     seats: [
       { name: 'Du', isBot: false, userId: null },
       { name: 'Sepp (Bot)', isBot: true, userId: null },
@@ -36,6 +37,7 @@ function loadSaved(): MatchState | null {
 export function PracticePage() {
   const [state, setState] = useState<MatchState | null>(() => loadSaved());
   const [blind, setBlind] = useState(false);
+  const [weli, setWeli] = useState<'schell' | 'trumpf'>('schell');
   const [target, setTarget] = useState<11 | 15 | 18>(11);
   const [error, setError] = useState<string | null>(null);
 
@@ -71,7 +73,7 @@ export function PracticePage() {
 
   function start() {
     setError(null);
-    setState(newPracticeGame(blind, target));
+    setState(newPracticeGame(blind, target, weli));
   }
 
   if (!state || !view) {
@@ -102,6 +104,13 @@ export function PracticePage() {
               <strong>Blindwatten</strong> – als Blinder siehst du Schlag und Trumpf nicht. Zum Lernen lieber offen spielen.
             </span>
           </label>
+          <label className="field">
+            <span>Weli</span>
+            <select value={weli} onChange={(e) => setWeli(e.target.value as 'schell' | 'trumpf')}>
+              <option value="schell">Kleinster Schell</option>
+              <option value="trumpf">Kleinster Trumpf</option>
+            </select>
+          </label>
           <button className="primary-button" type="button" onClick={start}>
             Austeilen
           </button>
@@ -121,7 +130,7 @@ export function PracticePage() {
       onAct={act}
       onTakeover={() => undefined}
       onReclaim={() => undefined}
-      onRematch={() => setState(newPracticeGame(state.options.blind, state.targetScore))}
+      onRematch={() => setState(newPracticeGame(state.options.blind, state.targetScore, state.options.weli ?? 'schell'))}
       practice
       menuExtra={
         <button

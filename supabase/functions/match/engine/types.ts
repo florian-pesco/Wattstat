@@ -23,6 +23,14 @@ export interface TableOptions {
   /** Blindwatten (South Tyrol default): only the two announcers know Schlag and Trumpf. */
   blind: boolean;
   gestrichenRule: GestrichenRule;
+  /** 'schell' (default): the Weli is the lowest Schell. 'trumpf': it is the lowest trump in every suit. Missing = 'schell'. */
+  weli?: 'schell' | 'trumpf';
+  /**
+   * When the gestrichen team answers an automatic bid. 'first_turn' (engine 2026.12.15+): its announcer decides on
+   * their first turn of the round, so a Trumpf announcer first sees the other three cards of trick 1.
+   * Missing = 'ansage' (older tables): right after the Ansage, by either partner.
+   */
+  autoBidAnswer?: 'ansage' | 'first_turn';
 }
 
 export interface SeatInfo {
@@ -50,6 +58,16 @@ export interface PendingBid {
   to: number;
   /** Automatic bid from the gestrichen rule. */
   auto: boolean;
+  /** Only this seat may answer (the gestrichen team's announcer); null/missing = either opponent. */
+  decider?: Seat | null;
+}
+
+export interface BidRecord {
+  team: Team;
+  seat: Seat | null;
+  to: number;
+  auto: boolean;
+  accepted: boolean | null;
 }
 
 export interface SchoenereRequest {
@@ -83,7 +101,9 @@ export interface RoundState {
   stake: number;
   lastBidTeam: Team | null;
   pendingBid: PendingBid | null;
-  bids: Array<{ team: Team; seat: Seat | null; to: number; auto: boolean; accepted: boolean | null }>;
+  /** Automatic bid that is already made but is answered only on the decider's first turn. */
+  deferredBid?: PendingBid | null;
+  bids: BidRecord[];
   /** Open "Schönere?" request: an announcer asked the opposing announcer for new cards (optional for older saved states). */
   schoenere?: SchoenereRequest | null;
   /** Announcers who already asked for a Schönere this round (each may ask once). */
@@ -187,11 +207,18 @@ export interface PlayerView {
     schlag: Rank | null;
     trumpf: Suit | null;
     knowsAnnouncement: boolean;
+    /** Empty while `handHidden`. */
     hand: Card[];
+    /** Blindwatten: the blind partners pick up their cards only once Schlag and Trumpf are announced. */
+    handHidden?: boolean;
     peeks: Card[];
     stake: number;
     lastBidTeam: Team | null;
     pendingBid: PendingBid | null;
+    /** Automatic bid waiting for the gestrichen announcer's first turn (public). */
+    deferredBid?: PendingBid | null;
+    /** Every bid this round, in order (public: everyone hears the calls). */
+    bids?: BidRecord[];
     schoenere: SchoenereRequest | null;
     /** How many Schönere were accepted this round (new cards for both announcers). */
     redeals: number;

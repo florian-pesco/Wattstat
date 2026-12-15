@@ -79,6 +79,19 @@ describe('deck and ranking', () => {
     expect(cardRole(c('schellen', '6'), '6', 'herz')).toBe('rechter');
     expect(trickWinnerIndex([c('herz', 'A'), c('schellen', '6')], '6', 'herz')).toBe(1);
   });
+
+  it('option "Weli = kleinster Trumpf": the Weli is the lowest trump in every suit', () => {
+    expect(cardRole(c('schellen', '6'), 'O', 'herz')).toBe('plain');
+    expect(cardRole(c('schellen', '6'), 'O', 'herz', true)).toBe('trumpf');
+    // Beats any non-trump, loses to every other trump.
+    expect(trickWinnerIndex([c('laub', 'A'), c('schellen', '6')], 'O', 'herz', true)).toBe(1);
+    expect(trickWinnerIndex([c('laub', 'A'), c('schellen', '6')], 'O', 'herz')).toBe(0);
+    expect(trickWinnerIndex([c('schellen', '6'), c('herz', '7')], 'O', 'herz', true)).toBe(1);
+    // Led as a trump it is not a Schell lead: a Schell Ass does not follow it.
+    expect(trickWinnerIndex([c('schellen', '6'), c('schellen', 'A')], 'O', 'herz', true)).toBe(0);
+    // Announced as Schlag it stays the sole Schlag/Rechter.
+    expect(cardRole(c('schellen', '6'), '6', 'herz', true)).toBe('rechter');
+  });
 });
 
 describe('announcing', () => {
@@ -110,6 +123,25 @@ describe('announcing', () => {
     // Views never leak other hands.
     const view = projectView(state, 2);
     expect(JSON.stringify(view)).not.toContain('"schellen","rank":"A"');
+  });
+
+  it('lets the blind partners pick up their cards only after the Ansage', () => {
+    const state = fresh(5, [false, false, false, false]);
+    // Dealer 0: announcers are 1 (Schlag) and 0 (Trumpf); 2 and 3 are blind.
+    expect(projectView(state, 2).round).toMatchObject({ hand: [], handHidden: true });
+    expect(projectView(state, 3).round.hand).toEqual([]);
+    expect(projectView(state, 1).round.hand).toHaveLength(5);
+    expect(projectView(state, 0).round.handHidden).toBe(false);
+    let next = applyAction(state, 1, { type: 'schlag', rank: state.round.hands[1][0].rank }).state;
+    expect(projectView(next, 2).round.hand).toEqual([]);
+    next = applyAction(next, 0, { type: 'trumpf', suit: next.round.hands[0][0].suit }).state;
+    expect(projectView(next, 2).round).toMatchObject({ handHidden: false });
+    expect(projectView(next, 2).round.hand).toHaveLength(5);
+  });
+
+  it('shows everyone their cards at once in open play', () => {
+    const state = newMatchState({ targetScore: 15, seats: seats(), seed: 5, firstDealer: 0, options: { blind: false } }).state;
+    expect(projectView(state, 2).round.hand).toHaveLength(5);
   });
 });
 
@@ -287,8 +319,9 @@ describe('bidding', () => {
     expect(automaticBid({ A: 16, B: 12 }, 18, 'vier')).toEqual({ team: 'B', to: 4 });
   });
 
-  it('opens the round with the automatic bid after the announcement; refusing gives 2', () => {
+  it('older tables: the automatic bid is answered right after the announcement; refusing gives 2', () => {
     const state = fresh(9, [false, false, false, false]);
+    state.options.autoBidAnswer = undefined;
     state.scores = { A: 13, B: 9 };
     const schlag = state.round.hands[1][0].rank;
     let next = applyAction(state, 1, { type: 'schlag', rank: schlag }).state;
@@ -296,6 +329,59 @@ describe('bidding', () => {
     expect(next.round.pendingBid).toMatchObject({ team: 'B', to: 3, auto: true });
     next = applyAction(next, 2, { type: 'fold' }).state;
     expect(next.scores).toEqual({ A: 13, B: 11 });
+  });
+
+  /** Dealer 0 announces Trumpf (team A), seat 1 announces Schlag and leads (team B). */
+  function announced(scores: { A: number; B: number }): MatchState {
+    const state = fresh(9, [false, false, false, false]);
+    state.scores = scores;
+    let next = applyAction(state, 1, { type: 'schlag', rank: state.round.hands[1][0].rank }).state;
+    next = applyAction(next, 0, { type: 'trumpf', suit: next.round.hands[0][0].suit }).state;
+    return next;
+  }
+
+  const playFirstLegal = (state: MatchState, seat: Seat) => applyAction(state, seat, { type: 'play', card: legalCards(state, seat)[0] }).state;
+
+  it('gestrichen Trumpf announcer answers the automatic bid on their first turn, after three cards', () => {
+    let state = announced({ A: 13, B: 9 });
+    expect(state.round.pendingBid).toBeNull();
+    expect(state.round.deferredBid).toMatchObject({ team: 'B', to: 3, auto: true, decider: 0 });
+    expect(projectView(state, 2).round.deferredBid).toMatchObject({ decider: 0 });
+    // Nobody can bid on top of it meanwhile.
+    expect(() => applyAction(state, 1, { type: 'bid' })).toThrow(EngineError);
+    state = playFirstLegal(state, 1);
+    state = playFirstLegal(state, 2);
+    expect(state.round.pendingBid).toBeNull();
+    state = playFirstLegal(state, 3);
+    // Seat 0 is on turn now: the decision is due, and only seat 0 may make it.
+    expect(state.round.pendingBid).toMatchObject({ team: 'B', to: 3, decider: 0 });
+    expect(projectView(state, 0).legal.canRespond).toBe(true);
+    expect(projectView(state, 2).legal.canRespond).toBe(false);
+    expect(() => applyAction(state, 2, { type: 'hold' })).toThrow(/Ansager/);
+    expect(() => playFirstLegal(state, 0)).toThrow(/Gebot/);
+    const held = applyAction(state, 0, { type: 'hold' }).state;
+    expect(held.round.stake).toBe(3);
+    expect(held.round.current.cards).toHaveLength(3);
+    const folded = applyAction(state, 0, { type: 'fold' }).state;
+    expect(folded.scores).toEqual({ A: 13, B: 11 });
+  });
+
+  it('gestrichen Schlag announcer decides before leading', () => {
+    const state = announced({ A: 9, B: 13 });
+    expect(state.round.deferredBid).toBeNull();
+    expect(state.round.pendingBid).toMatchObject({ team: 'A', to: 3, decider: 1 });
+    expect(nextBotActor(state)).toBeNull();
+    expect(() => applyAction(state, 3, { type: 'fold' })).toThrow(/Ansager/);
+  });
+
+  it('a bot announcer answers the deferred bid on its first turn', () => {
+    const state = fresh(9, [true, true, true, true]);
+    state.scores = { A: 13, B: 9 };
+    const { events } = advanceBots(state);
+    const types = events.map((e) => `${e.type}:${e.seat ?? '-'}`);
+    const due = types.indexOf('auto_bid_due:-');
+    expect(types.slice(0, due)).toEqual(['schlag:1', 'trumpf:0', 'auto_bid:-', 'play:1', 'play:2', 'play:3']);
+    expect(['hold:0', 'fold:0']).toContain(types[due + 1]);
   });
 });
 
@@ -363,7 +449,7 @@ describe('full games with bots', () => {
         if (state.round.tricks.length >= 1) {
           const blindSeat = ([0, 1, 2, 3] as Seat[]).find((s) => s !== state.round.schlagSeat && s !== state.round.trumpfSeat)!;
           const candidates = candidateAnnouncements(state, blindSeat);
-          expect(candidates).toContainEqual({ schlag: state.round.schlag, trumpf: state.round.trumpf });
+          expect(candidates).toContainEqual(expect.objectContaining({ schlag: state.round.schlag, trumpf: state.round.trumpf }));
           checks += 1;
           if (candidates.length < 36) narrowed += 1;
         }
@@ -413,6 +499,15 @@ describe('game records', () => {
 });
 
 describe('replay from event log', () => {
+  it('replays logs from before the new options with the legacy rules', () => {
+    const state = replayMatch([
+      { type: 'match_start', payload: { targetScore: 15, options: { blind: true, gestrichenRule: 'house' }, seed: 1, firstDealer: 0, seats: seats() } },
+    ]);
+    expect(state.options).toMatchObject({ weli: 'schell', autoBidAnswer: 'ansage' });
+    const current = newMatchState({ targetScore: 15, seats: seats(), seed: 1, firstDealer: 0 });
+    expect(current.events[0].payload).toMatchObject({ options: { weli: 'schell', autoBidAnswer: 'first_turn' } });
+  });
+
   it('reproduces finished games exactly, including mid-game bot takeovers', () => {
     for (let seed = 100; seed < 130; seed++) {
       const created = newMatchState({ targetScore: 15, seats: seats([true, true, true, true]), seed, firstDealer: seed % 4 });
@@ -428,6 +523,17 @@ describe('replay from event log', () => {
       expect(replayed.scores).toEqual(rest.state.scores);
       expect(replayed.history).toEqual(rest.state.history);
       expect(replayed.version).toBe(rest.state.version);
+    }
+  });
+
+  it('plays and replays full games with the Weli as lowest trump', () => {
+    for (let seed = 200; seed < 230; seed++) {
+      const created = newMatchState({ targetScore: 15, seats: seats([true, true, true, true]), seed, firstDealer: seed % 4, options: { weli: 'trumpf' } });
+      const rest = advanceBots(created.state);
+      expect(rest.state.phase).toBe('game_over');
+      const replayed = replayMatch([...created.events, ...rest.events].map((e) => ({ ...e })));
+      expect(replayed.history).toEqual(rest.state.history);
+      expect(replayed.options.weli).toBe('trumpf');
     }
   });
 });

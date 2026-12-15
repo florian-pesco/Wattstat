@@ -37,7 +37,7 @@ I found no official rulebook from a "Südtiroler Watt-Verband" or a "Watt-Ordnun
 ### 1.3 Announcing (Ansage)
 1. The player **after the dealer** (Vorhand, the left neighbour when playing clockwise) announces the **Schlag**, a rank. The **dealer** announces the **Trumpf**, a suit. The two announcers are always opponents. [WO][WS][ME][WP]
 2. **Order:** Schlag first, then Trumpf. The Trumpf announcer therefore knows the Schlag when choosing. [WP][ME]
-3. **Secrecy (Blindwatten, the South Tyrol standard):** the announcers show each other a matching card **face down**. The two partners ("die Blinden") do not learn Schlag or Trumpf and must deduce them from play. [WO]: "dürfen die anderen 2 Spieler diese Karten nicht sehen". [WS][PG][WP]. The **"Offen"** variant announces both to everyone and is recommended for beginners [WS]. Make it a table option.
+3. **Secrecy (Blindwatten, the South Tyrol standard):** the announcers show each other a matching card **face down**. The two partners ("die Blinden") do not learn Schlag or Trumpf and must deduce them from play. [WO]: "dürfen die anderen 2 Spieler diese Karten nicht sehen". [WS][PG][WP]. The **"Offen"** variant announces both to everyone and is recommended for beginners [WS]. Make it a table option. **Implemented:** at a blind table the two partners receive no hand in their view until the Ansage is complete (`round.handHidden`), as at the real table where the blind players pick up only after the announcement.
 4. **Restriction** (Recommend: enforce it): an announcer may only name a rank or suit of which they hold a card, because the announcement is made by showing that card [WO][WS][PG]. Online: the announcer picks a card from their hand. For the Schlag announcer that card fixes the rank; for the Trumpf announcer it fixes the suit.
 5. **The Weli may be announced as Schlag.** It is then the only Schlag and also the Rechter. Default: it has **no Guter**. [WO][WS][GT]
 6. Optional house rules:
@@ -60,7 +60,7 @@ Let S = the Schlag rank and T = the Trumpf suit.
 6. **All other cards** cannot win.
 
 Notes:
-- The Weli is a Schell card (Schell 6, lowest Schell) by default [WO][WS]. In variant "Weli = lowest trump everywhere" [GT][PG][WS], the Weli counts as the lowest trump whatever T is, and as a trump for the follow rules.
+- The Weli is a Schell card (Schell 6, lowest Schell) by default [WO][WS]. In variant "Weli = lowest trump everywhere" [GT][PG][WS], the Weli counts as the lowest trump whatever T is, and as a trump for the follow rules. **Implemented** as table option `weli: "trumpf"` (default `"schell"`; older tables without the field replay as `"schell"`). A Weli led as trump leads the trump suit.
 - If a Blinde is led, the led suit for rule 5 is that card's suit. A Blinde still beats every plain trump.
 - If "nichts" was announced for Trumpf, there is no Guter and no Rechter, and all 4 S cards are Blinde. If "nichts" was announced for Schlag, there are only trumps.
 
@@ -108,7 +108,7 @@ Let `G = target` (default 15). A team is **gestrichen** when `score >= G - 2`, i
 1. **A gestrichen team may not bid**, neither open nor raise. [WS][WP][PG]. It may still halten or gehen. Physical play penalises an illegal bid with 2 points [innsbruck.info via search] or 3 points [WP]; online, block the bid.
 2. **Automatic Vier:** applies if exactly one team is gestrichen and the other team trails by **at least 4** (`gestrichenScore - otherScore >= 4`). [WO]: "nur dann eine Auswirkung, wenn der Punkteunterschied … größer gleich 4 ist". [WS]: "nur … wenn nicht beide Teams gestrichen sind und das nicht gestrichene Team mindestens vier Punkte Rückstand hat".
    - At the start of the round the trailing team has automatically bid Vier: `stake = 4` pending, `lastBidder = trailing`.
-   - The gestrichen team decides (WO: its announcer; Recommend: after the Ansage, before the first card):
+   - The gestrichen team decides (WO: its announcer). **Implemented (engine 2026.12.15-1, option `autoBidAnswer: "first_turn"`, set on every new table):** only the gestrichen team's announcer answers, on their first own turn of the round. The Schlag announcer therefore decides before leading; the Trumpf announcer (dealer, plays last) decides at the end of trick 1 after seeing three cards. Until then the bid is parked as `round.deferredBid`; the derived event `auto_bid_due` moves it to `pendingBid`. Tables without the option (older logs) keep the earlier behaviour: either player of the gestrichen team answers right after the Ansage.
      - **Halten:** play for 4.
      - **Not hold:** the trailing team scores **2** (default) or 3 by house rule [WO][WS].
    - No further bids are possible: the gestrichen team is banned, and the trailing team bid last.

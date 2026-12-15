@@ -9,6 +9,7 @@ import { TablePage } from './pages/TablePage';
 import { StammtischPage } from './pages/StammtischPage';
 import { RulesPage } from './pages/RulesPage';
 import { PracticePage } from './pages/PracticePage';
+import { PasswordResetPage } from './pages/PasswordResetPage';
 import { AuthPanel } from './components/AuthPanel';
 import {
   deleteRemoteGame,
@@ -54,12 +55,16 @@ function App() {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    } = supabase.auth.onAuthStateChange((event, nextSession) => {
       // Only react to real identity changes; token refreshes would otherwise refetch everything.
       setSession((current) => (current?.user.id === nextSession?.user.id && current?.access_token ? current : nextSession));
       setAuthLoading(false);
       if (nextSession) {
         setAuthOpen(false);
+      }
+      // Came in through a "Passwort vergessen" link: let them choose the new password right away.
+      if (event === 'PASSWORD_RECOVERY') {
+        navigate('/passwort-neu');
       }
     });
 
@@ -264,6 +269,7 @@ function App() {
             <Route path="/stammtisch" element={<StammtischPage games={games} />} />
             <Route path="/regeln" element={<RulesPage />} />
             <Route path="/ueben" element={<PracticePage />} />
+            <Route path="/passwort-neu" element={<PasswordResetPage />} />
             <Route path="*" element={<HomePage />} />
           </Routes>
         </main>

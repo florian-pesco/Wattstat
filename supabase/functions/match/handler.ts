@@ -67,6 +67,9 @@ function sanitizeOptions(raw: unknown): TableOptions {
   return {
     blind: input.blind !== false,
     gestrichenRule: input.gestrichenRule === 'vier' ? 'vier' : 'house',
+    weli: input.weli === 'trumpf' ? 'trumpf' : 'schell',
+    // Not a host choice: every table started with this engine uses the current rule.
+    autoBidAnswer: 'first_turn',
   };
 }
 

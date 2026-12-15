@@ -6,6 +6,9 @@ export function projectView(state: MatchState, seat: number): PlayerView {
   const s = seat as Seat;
   const round = state.round;
   const knows = knowsAnnouncement(state, s);
+  // Blindwatten: the partners leave their cards face down until Schlag and Trumpf are announced.
+  const announcing = round.phase === 'schlag' || round.phase === 'trumpf';
+  const handHidden = state.options.blind && announcing && s !== round.schlagSeat && s !== round.trumpfSeat;
   const lastIndex = round.tricks.length - 1;
   const lastTrick: (Trick & { index: number }) | null =
     lastIndex >= 0
@@ -40,11 +43,14 @@ export function projectView(state: MatchState, seat: number): PlayerView {
       schlag: knows ? round.schlag : null,
       trumpf: knows ? round.trumpf : null,
       knowsAnnouncement: knows,
-      hand: [...(round.hands[s] ?? [])],
+      hand: handHidden ? [] : [...(round.hands[s] ?? [])],
+      handHidden,
       peeks: [...(round.peeks[s] ?? [])],
       stake: round.stake,
       lastBidTeam: round.lastBidTeam,
       pendingBid: round.pendingBid,
+      deferredBid: round.deferredBid ?? null,
+      bids: round.bids.map((bid) => ({ ...bid })),
       schoenere: round.schoenere ?? null,
       redeals: round.redeals ?? 0,
       current: round.current,
